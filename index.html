@@ -239,10 +239,10 @@
         <div class="label">Soll-Kraft</div>
         <div class="setRow">
           <button class="round" id="btnMinus" type="button" aria-label="Soll-Kraft verringern">−</button>
-          <div class="setVal"><span id="setVal">5,0</span><small>N</small></div>
+          <div class="setVal"><span id="setVal">50,0</span><small>N</small></div>
           <button class="round" id="btnPlus" type="button" aria-label="Soll-Kraft erhöhen">+</button>
         </div>
-        <input type="range" id="setRange" min="0.2" max="9.5" step="0.1" value="5" aria-label="Soll-Kraft in Newton">
+        <input type="range" id="setRange" min="1" max="190" step="1" value="50" aria-label="Soll-Kraft in Newton">
         <div class="chips" id="chips"></div>
         <div class="setState" id="setState">Zum Einstellen erst verbinden.</div>
       </section>
@@ -295,7 +295,7 @@
           <li>Auf dem Handy muss die Seite über https geöffnet werden.</li>
           <li>Android: Bluetooth und Standort einschalten, sonst findet Chrome das Gerät nicht.</li>
           <li>Soll-Kraft und Toleranz gelten sofort am Gerät und bleiben nach dem Ausschalten erhalten (Toleranz 1 bis 25 %, Grün = Soll ± Toleranz).</li>
-          <li>Tara und Kalibrierung funktionieren nur mit der neuen Firmware. Ab 9,5 N meldet das Gerät Überlast.</li>
+          <li>Tara und Kalibrierung funktionieren nur mit der neuen Firmware. Ab 195 N meldet das Gerät Überlast (Zelle 20 kg, Messbereich bis 200 N).</li>
         </ul>
       </details>
     </div>
@@ -320,7 +320,7 @@
   </div>
   <div id="calStep2" hidden>
     <p><b>2 ·</b> Bekanntes Gewicht ruhig auflegen und seine Masse eingeben.</p>
-    <div class="calRow"><input type="number" id="calMass" min="10" max="900" step="1" value="200" inputmode="numeric"><span>g</span></div>
+    <div class="calRow"><input type="number" id="calMass" min="10" max="25000" step="1" value="1000" inputmode="numeric"><span>g</span></div>
     <div class="chips" id="calChips"></div>
     <div class="dlgBtns"><button class="primary" id="calGo" type="button">Kalibrieren</button></div>
   </div>
@@ -338,7 +338,7 @@
   var SERVICE = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
   var DATA = "beb5483e-36e1-4688-b7f5-ea07361b26a9";
   var CMD = "beb5483e-36e1-4688-b7f5-ea07361b26aa";
-  var MIN_T = 0.2, MAX_T = 9.5, MIN_TOL = 1, MAX_TOL = 25;           // wie MAX_TARGET_N in der Firmware
+  var MIN_T = 1, MAX_T = 190, STEP_T = 1, OVL_N = 195, MIN_TOL = 1, MAX_TOL = 25;           // wie MAX_TARGET_N in der Firmware
   var MODES = ["Messung", "Menü", "Soll einstellen", "Kalibrierung", "Testmenü", "Test läuft"];
   var ZONES = [
     { t: "Aufbau", v: "--z0" }, { t: "Fast am Ziel", v: "--z1" },
@@ -360,9 +360,9 @@
   function css(n) { return getComputedStyle(root).getPropertyValue(n).trim(); }
 
   /* ---------- Zustand ---------- */
-  var st = { force: 0, target: 5, tol: 5, tolOk: false, fw18: false, ovl: false, mode: 0, hx: true, zone: 0, live: false };
+  var st = { force: 0, target: 50, tol: 5, tolOk: false, fw18: false, ovl: false, mode: 0, hx: true, zone: 0, live: false };
   var shown = 0;                           // weich nachgeführter Anzeigewert
-  var device = null, cmdChar = null, demoTimer = null, demoTarget = 5, demoTol = 5, isDemo = false;
+  var device = null, cmdChar = null, demoTimer = null, demoTarget = 50, demoTol = 5, isDemo = false;
   var samples = [], t0 = 0, peak = null, recording = false, rec = [];
   var arrivals = [];                       // Zeitstempel fuer "Werte pro s"
 
@@ -406,9 +406,10 @@
     tm1.setAttribute("x1", a[0]); tm1.setAttribute("y1", a[1]); tm1.setAttribute("x2", b[0]); tm1.setAttribute("y2", b[1]);
     tm2.setAttribute("x", c[0]); tm2.setAttribute("y", c[1]);
   })();
+  function niceStep(m) { return m > 120 ? 20 : m > 60 ? 10 : m > 25 ? 5 : m > 12 ? 2 : m > 8 ? 2 : 1; }
   function updateTickLabels() {              // Zahlen an den vollen Newton, bei grossen Zielen alle 2 N
     while (labelG.firstChild) labelG.removeChild(labelG.firstChild);
-    var maxN = st.target * SCALE, step = maxN > 8 ? 2 : 1;
+    var maxN = st.target * SCALE, step = niceStep(maxN);
     for (var n = 0; n <= maxN; n += step) {
       var f = n / maxN;
       if (Math.abs(n - st.target) < step * .45) continue;                 // an der Zielmarke steht SOLL
@@ -518,7 +519,7 @@
     var muted = css("--muted"), line = css("--line"), z2 = css("--z2"), acc = css("--accent");
     g.font = "11px " + css("--mono"); g.lineWidth = 1; g.strokeStyle = line; g.fillStyle = muted;
     g.textAlign = "right"; g.textBaseline = "middle";
-    var step = maxF > 12 ? 5 : (maxF > 5 ? 2 : 1);
+    var step = maxF > 120 ? 20 : maxF > 60 ? 10 : maxF > 25 ? 5 : maxF > 12 ? 5 : (maxF > 5 ? 2 : 1);
     for (var v = 0; v <= maxF; v += step) { g.beginPath(); g.moveTo(L, Y(v) + .5); g.lineTo(w - Rr, Y(v) + .5); g.stroke(); g.fillText(String(v), L - 7, Y(v)); }
     g.textAlign = "center"; g.textBaseline = "top";
     [[0, "-60 s"], [20, "-40 s"], [40, "-20 s"], [60, "jetzt"]].forEach(function (a) { g.fillText(a[1], X(tS + a[0]), h - B + 7); });
@@ -543,10 +544,10 @@
   }
 
   /* ---------- Soll-Kraft einstellen ---------- */
-  var draft = 5, sendTimer = null, awaiting = null, lastEdit = 0, awaitTimer = null;
-  var CHIPS = [2, 4, 5, 6, 8];
+  var draft = 50, sendTimer = null, awaiting = null, lastEdit = 0, awaitTimer = null;
+  var CHIPS = [20, 50, 100, 150, 190];
   CHIPS.forEach(function (v) {
-    var b = document.createElement("button"); b.type = "button"; b.textContent = fmt(v, 1) + " N"; b.dataset.v = v;
+    var b = document.createElement("button"); b.type = "button"; b.textContent = fmt(v, 0) + " N"; b.dataset.v = v;
     b.addEventListener("click", function () { setDraft(v, true); }); el.chips.appendChild(b);
   });
   function canSet() { return isDemo || (device && device.gatt.connected && cmdChar); }
@@ -562,7 +563,7 @@
     var oc = canCmd(); el.btnTare.disabled = !oc; el.btnCal.disabled = !oc;
   }
   function setDraft(v, send) {
-    draft = clamp(Math.round(v * 10) / 10, MIN_T, MAX_T);
+    draft = clamp(Math.round(v * 2) / 2, MIN_T, MAX_T);
     lastEdit = Date.now(); refreshSetUi();
     if (!send) return;
     setStateMsg("Wird gesendet …", "");
@@ -608,7 +609,7 @@
     ["pointerup", "pointerleave", "pointercancel"].forEach(function (n) { btn.addEventListener(n, stop); });
     btn.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); } });
   }
-  hold(el.btnMinus, function () { setDraft(draft - .1, true); }); hold(el.btnPlus, function () { setDraft(draft + .1, true); });
+  hold(el.btnMinus, function () { setDraft(draft - STEP_T, true); }); hold(el.btnPlus, function () { setDraft(draft + STEP_T, true); });
   el.setRange.addEventListener("input", function () { setDraft(+el.setRange.value, true); });
 
   /* ---------- Toleranz einstellen ---------- */
@@ -767,8 +768,8 @@
   var calWait = null, calTimer = null;
   function calShow(n) { el.calStep1.hidden = n !== 1; el.calStep2.hidden = n !== 2; el.calStep3.hidden = n !== 3; }
   function calMsg(t, cls) { el.calMsg.textContent = t; el.calMsg.className = "setState" + (cls ? " " + cls : ""); }
-  [100, 200, 500].forEach(function (v) {
-    var b = document.createElement("button"); b.type = "button"; b.textContent = v + " g";
+  [500, 1000, 2000, 5000].forEach(function (v) {
+    var b = document.createElement("button"); b.type = "button"; b.textContent = (v >= 1000 ? (v / 1000) + " kg" : v + " g");
     b.addEventListener("click", function () { el.calMass.value = v; }); el.calChips.appendChild(b);
   });
   el.btnCal.addEventListener("click", function () {
@@ -785,7 +786,7 @@
   });
   el.calGo.addEventListener("click", async function () {
     var m = +el.calMass.value;
-    if (!(m >= 10 && m <= 900)) { calMsg("Masse zwischen 10 und 900 g eingeben.", "bad"); return; }
+    if (!(m >= 10 && m <= 25000)) { calMsg("Masse zwischen 10 und 25000 g eingeben.", "bad"); return; }
     if (!isDemo && Math.abs(st.force) < .03) { calMsg("Es liegt nichts auf (Kraft ≈ 0). Gewicht auflegen.", "bad"); return; }
     if (isDemo) { calResult(1, 1234.5); return; }
     el.calGo.disabled = true; calMsg("Kalibriere …", "");
@@ -892,7 +893,7 @@
       var f = r * T + (Math.random() - .5) * .05 * (T / 5);
       var rr = Math.max(0, f) / T;
       var tl = demoTol / 100;
-      handle({ force: f, target: T, mode: 0, hx: true, zone: rr < .7 ? 0 : rr < 1 - tl ? 1 : rr <= 1 + tl ? 2 : 3, tol: demoTol, ovl: f >= 9.5 });
+      handle({ force: f, target: T, mode: 0, hx: true, zone: rr < .7 ? 0 : rr < 1 - tl ? 1 : rr <= 1 + tl ? 2 : 3, tol: demoTol, ovl: f >= OVL_N });
     }, 100);
   });
 
