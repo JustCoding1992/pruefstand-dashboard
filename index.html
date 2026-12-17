@@ -181,6 +181,12 @@
   @media (prefers-reduced-motion: reduce) {
     .gauge.alarm .num, .gauge.ok .num, .gauge.ok .ring, .gauge.alarm .ring, .pill.busy .dot { animation: none; }
   }
+
+  .pong { position: fixed; inset: 0; z-index: 90; background: var(--bg); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; touch-action: none; }
+  .pong.on { display: flex; }
+  .pong canvas { width: min(96vw, 720px); aspect-ratio: 5 / 3; border: 2px solid var(--line); border-radius: 6px; background: var(--panel); touch-action: none; cursor: none; }
+  .pong .hint { color: var(--muted); font: 500 .9rem var(--sans); text-align: center; max-width: 46ch; }
+  .pong button { font: 600 1rem var(--sans); padding: 8px 18px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--fg); cursor: pointer; }
 </style>
 </head>
 <body>
@@ -731,6 +737,7 @@
   }
   function vibe(pattern) { if (opt.vib && navigator.vibrate) { try { navigator.vibrate(pattern); } catch (e) {} } }
   function feedback(zone, ovl, nowMs) {
+    if (pongOpen) return;
     if (zone !== prevZoneH) {
       if (prevZoneH !== -1) {
         if (zone === 2) { vibe(70); beep(880, 140); }
@@ -917,6 +924,92 @@
   window.addEventListener("resize", drawChart);
   if (!navigator.bluetooth) el.noBle.hidden = false;
   updateTickLabels(); refreshSetUi(); drawChart(); tryAuto();
+  /* ---------- Easter Egg: Pong ---------- */
+  var pongOpen = false;
+  (function () {
+    var W = 500, H = 300, PH = 64, PW = 8, WIN = 5;
+    var ov = document.createElement("div"); ov.className = "pong"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", "Pong");
+    var cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+    var hint = document.createElement("div"); hint.className = "hint";
+    hint.textContent = "Schläger: Kraft auf die Zelle (wenn verbunden), Pfeiltasten, W/S oder Finger ziehen. Leertaste/Tippen = Start und Pause. Esc = zurück.";
+    var bx = document.createElement("button"); bx.type = "button"; bx.textContent = "Zurück zur Messung";
+    ov.appendChild(cv); ov.appendChild(hint); ov.appendChild(bx); document.body.appendChild(ov);
+    var g = cv.getContext("2d");
+    var py, cy, bX, bY, vx, vy, sp, sc, scc, state, raf = 0, tLast = 0, keys = {}, ptrY = null, flash = 0;
+    function reset() { sp = 0; sc = 0; scc = 0; py = cy = (H - PH) / 2; state = 0; serve(1); }
+    function serve(dir) { bX = W / 2; bY = H / 2; var a = (Math.random() - .5) * .9; vx = Math.cos(a) * 260 * dir; vy = Math.sin(a) * 260; }
+    function snd(f, ms) { try { beep(f, ms, .15); } catch (e) {} }
+    function act() { if (state === 0 || state === 2) state = 1; else if (state === 1) state = 2; else reset(); }
+    function open() {
+      if (pongOpen) return; pongOpen = true; reset(); ov.classList.add("on"); tLast = performance.now(); raf = requestAnimationFrame(loop);
+    }
+    function close() { pongOpen = false; ov.classList.remove("on"); cancelAnimationFrame(raf); }
+    function deflect(pad) { var rel = (bY - (pad + PH / 2)) / (PH / 2); vy = Math.max(-1, Math.min(1, rel)) * 300 + vy * .15; }
+    function loop(now) {
+      if (!pongOpen) return;
+      var dt = Math.min(.05, (now - tLast) / 1000); tLast = now;
+      // Eingabe: Kraft > Zeiger > Tasten
+      var forceOn = st.live && !isDemo && st.force > .3 && st.target > 0;
+      if (forceOn) { var r = Math.max(0, Math.min(1, st.force / (st.target * 1.25))); py = (1 - r) * (H - PH); }
+      else if (ptrY !== null) py = Math.max(0, Math.min(H - PH, ptrY - PH / 2));
+      else { if (keys.ArrowUp || keys.w) py -= 380 * dt; if (keys.ArrowDown || keys.s) py += 380 * dt; py = Math.max(0, Math.min(H - PH, py)); }
+      if (state === 1) {
+        var tgt = vx > 0 ? bY - PH / 2 : (H - PH) / 2, d = tgt - cy, m = 175 * dt;
+        cy += Math.max(-m, Math.min(m, d)); cy = Math.max(0, Math.min(H - PH, cy));
+        bX += vx * dt; bY += vy * dt;
+        if (bY < 4) { bY = 4; vy = -vy; snd(300, 20); } if (bY > H - 4) { bY = H - 4; vy = -vy; snd(300, 20); }
+        if (vx < 0 && bX <= 26 + 4 && bX >= 10 && bY >= py - 4 && bY <= py + PH + 4) { bX = 30; vx = Math.min(-vx * 1.06, 620) * 1; vx = Math.abs(vx); deflect(py); snd(660, 40); }
+        else if (vx > 0 && bX >= W - 30 && bX <= W - 10 && bY >= cy - 4 && bY <= cy + PH + 4) { bX = W - 30; vx = -Math.min(vx * 1.03, 620); deflect(cy); snd(520, 40); }
+        if (bX < -10 || bX > W + 10) {
+          var pl = bX > W; if (pl) { sc++; snd(990, 160); } else { scc++; snd(180, 220); } flash = 12;
+          if (sc >= WIN || scc >= WIN) state = 3; else { state = 0; serve(pl ? -1 : 1); }
+        }
+      }
+      draw(); raf = requestAnimationFrame(loop);
+    }
+    function draw() {
+      var fg = css("--fg"), muted = css("--muted"), z2 = css("--z2"), z3 = css("--z3"), panel = css("--panel");
+      g.fillStyle = panel; g.fillRect(0, 0, W, H);
+      g.strokeStyle = muted; g.globalAlpha = .5; g.setLineDash([10, 10]); g.lineWidth = 2; g.beginPath(); g.moveTo(W / 2, 0); g.lineTo(W / 2, H); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      g.fillStyle = fg; g.font = "600 44px " + css("--mono"); g.textAlign = "center"; g.textBaseline = "top";
+      g.fillText(String(sc), W / 2 - 60, 12); g.fillText(String(scc), W / 2 + 60, 12);
+      g.fillStyle = z2; g.fillRect(14, py, PW, PH);
+      g.fillStyle = z3; g.fillRect(W - 14 - PW, cy, PW, PH);
+      if (state !== 3) { g.fillStyle = fg; g.fillRect(bX - 5, bY - 5, 10, 10); }
+      if (flash > 0) { flash--; g.globalAlpha = flash / 40; g.fillStyle = fg; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+      var msg = state === 0 ? (sc + scc === 0 ? "Leertaste oder Tippen = Start" : "Weiter mit Leertaste / Tippen") : state === 2 ? "Pause" : state === 3 ? (sc >= WIN ? "Du gewinnst!" : "Der Computer gewinnt") : "";
+      if (msg) { g.fillStyle = panel; g.globalAlpha = .85; g.fillRect(W / 2 - 190, H / 2 - 26, 380, 52); g.globalAlpha = 1; g.strokeStyle = fg; g.lineWidth = 2; g.strokeRect(W / 2 - 190, H / 2 - 26, 380, 52);
+        g.fillStyle = fg; g.font = "600 22px " + css("--sans"); g.textBaseline = "middle"; g.fillText(msg, W / 2, H / 2); }
+      if (state === 3) { g.fillStyle = muted; g.font = "500 16px " + css("--sans"); g.textBaseline = "top"; g.fillText("Leertaste = neue Runde", W / 2, H / 2 + 36); }
+    }
+    function ptr(e) { var r = cv.getBoundingClientRect(); ptrY = (e.clientY - r.top) / r.height * H; }
+    cv.addEventListener("pointerdown", function (e) { ptr(e); if (e.pointerType !== "mouse") act(); });
+    cv.addEventListener("pointermove", ptr);
+    cv.addEventListener("click", function (e) { if (e.pointerType === "mouse") act(); });
+    cv.addEventListener("pointerleave", function () { ptrY = null; });
+    cv.addEventListener("pointerup", function (e) { if (e.pointerType !== "mouse") ptrY = null; });
+    bx.addEventListener("click", close);
+    document.addEventListener("keydown", function (e) {
+      var tag = (document.activeElement && document.activeElement.tagName) || "";
+      if (pongOpen) {
+        var k = e.key.length === 1 ? e.key.toLowerCase() : e.key; keys[k] = true;
+        if (k === "Escape") close(); else if (k === " " || k === "Enter") { e.preventDefault(); act(); }
+        if (k === "ArrowUp" || k === "ArrowDown") e.preventDefault();
+        return;
+      }
+      keys[e.key] = true;
+      if (keys.ArrowUp && keys.ArrowDown && tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") { keys = {}; open(); }
+    });
+    document.addEventListener("keyup", function (e) { delete keys[e.key.length === 1 ? e.key.toLowerCase() : e.key]; delete keys[e.key]; });
+    window.addEventListener("blur", function () { keys = {}; });
+    // Handy: fünfmal schnell auf die Kraftzahl tippen
+    var taps = [];
+    el.num.addEventListener("click", function () {
+      var t = Date.now(); taps.push(t); taps = taps.filter(function (x) { return t - x < 2500; });
+      if (taps.length >= 5) { taps = []; open(); }
+    });
+  })();
+
   requestAnimationFrame(frame);
 })();
 </script>
